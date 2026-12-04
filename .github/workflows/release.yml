@@ -4,31 +4,15 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build Binaries
+  test:
+    name: Vet and Test
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          # Linux 64-bit & 32-bit
-          - goos: linux
-            goarch: amd64
-            output: conn-linux-amd64
-          - goos: linux
-            goarch: "386"
-            output: conn-linux-386
-          # Windows 64-bit & 32-bit
-          - goos: windows
-            goarch: amd64
-            output: conn-windows-amd64.exe
-          - goos: windows
-            goarch: "386"
-            output: conn-windows-386.exe
     steps:
       - name: Checkout Source
         uses: actions/checkout@v4
@@ -36,35 +20,94 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version-file: go.mod
 
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+  build:
+    name: Build ${{ matrix.output }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux
+          - goos: linux
+            goarch: amd64
+            output: conn-linux-amd64
+          - goos: linux
+            goarch: "386"
+            output: conn-linux-386
+          - goos: linux
+            goarch: arm64
+            output: conn-linux-arm64
+          # Windows (also used by MobaXterm, Git Bash, Cygwin and MSYS2)
+          - goos: windows
+            goarch: amd64
+            output: conn-windows-amd64.exe
+          - goos: windows
+            goarch: "386"
+            output: conn-windows-386.exe
+          # macOS
+          - goos: darwin
+            goarch: amd64
+            output: conn-darwin-amd64
+          - goos: darwin
+            goarch: arm64
+            output: conn-darwin-arm64
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # The asset names below are the contract with install.sh and install.ps1:
+      # both build their download URL as conn-<os>-<arch>[.exe].
       - name: Compile Binary
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          go build -trimpath -ldflags="-s -w" -o build/${{ matrix.output }} ./cmd/conn
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then VERSION="dev-${GITHUB_SHA::7}"; fi
+          echo "Building ${{ matrix.output }} version ${VERSION}"
+          go build -trimpath \
+            -ldflags="-s -w -X main.version=${VERSION}" \
+            -o "build/${{ matrix.output }}" ./cmd/conn
 
       - name: Upload Binary Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.output }}
           path: build/${{ matrix.output }}
+          if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Source
-        uses: actions/checkout@v4
-
       - name: Download All Built Artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-binaries
           merge-multiple: true
+
+      - name: Generate Checksums
+        working-directory: release-binaries
+        run: |
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Generate GitHub Release
         uses: softprops/action-gh-release@v2

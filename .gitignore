@@ -1,12 +1,16 @@
-# Binaries
+# Compiled binaries
 *.exe
 /conn
 /conn-*
+/build/
+/dist/
 
-# Output results
+# Scan output files
 success_ips.txt
 timeout_ips.txt
 rejected_ips.txt
 permission_denied_ips.txt
 unknown_ips.txt
-*.txt
+
+# Local target lists
+ips.txt
